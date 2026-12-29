@@ -13,22 +13,28 @@ import {
   planAutonomousGoal
 } from "./src/geminiService";
 
-dotenv.config();
+dotenv.config({ path: [".env.local", ".env"] });
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "An unexpected error occurred.";
+}
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const configuredPort = Number(process.env.PORT);
+  const PORT = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort <= 65535
+    ? configuredPort
+    : 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" }));
 
-  // API Routes
   app.get("/api/health", (req, res) => {
     res.json({ status: "ok", message: "Last Minute Life Saver backend is live." });
   });
 
-  // Helper check for API Key
   const checkApiKey = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === "MY_GEMINI_API_KEY") {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
       return res.status(500).json({
         error: "Gemini API key is not configured. Please add it to your Secrets under Settings in AI Studio."
       });
@@ -36,7 +42,6 @@ async function startServer() {
     next();
   };
 
-  // 1. Task Prioritization Endpoint
   app.post("/api/prioritize", checkApiKey, async (req, res) => {
     try {
       const { tasks } = req.body;
@@ -45,13 +50,12 @@ async function startServer() {
       }
       const result = await prioritizeTasks(tasks);
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error prioritizing tasks:", error);
-      res.status(500).json({ error: error.message || "An error occurred while prioritizing tasks." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 2. AI Daily Planner Endpoint
   app.post("/api/planner", checkApiKey, async (req, res) => {
     try {
       const { tasks, routine, preferences, availableTime, currentTime } = req.body;
@@ -60,37 +64,40 @@ async function startServer() {
       }
       const result = await planSchedule({ tasks, routine, preferences, availableTime, currentTime });
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error planning schedule:", error);
-      res.status(500).json({ error: error.message || "An error occurred while creating daily plan." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 3. Personalized Productivity Recommendations Endpoint
   app.post("/api/recommendations", checkApiKey, async (req, res) => {
     try {
       const { workingStyle, painPoints, dailyHabits } = req.body;
+      if (!workingStyle || !painPoints || !dailyHabits) {
+        return res.status(400).json({ error: "workingStyle, painPoints, and dailyHabits parameters are required" });
+      }
       const result = await getRecommendations({ workingStyle, painPoints, dailyHabits });
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error generating recommendations:", error);
-      res.status(500).json({ error: error.message || "An error occurred while generating recommendations." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 4. Context-Aware Reminders Endpoint
   app.post("/api/context-reminders", checkApiKey, async (req, res) => {
     try {
       const { environment, currentTime, focusMode, deviceState, pendingTasks } = req.body;
+      if (!Array.isArray(pendingTasks)) {
+        return res.status(400).json({ error: "pendingTasks parameter must be an array" });
+      }
       const result = await getContextReminder({ environment, currentTime, focusMode, deviceState, pendingTasks });
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error generating reminder:", error);
-      res.status(500).json({ error: error.message || "An error occurred while generating reminder." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 5. Calendar Events Endpoint
   app.post("/api/calendar-events", checkApiKey, async (req, res) => {
     try {
       const { tasks } = req.body;
@@ -99,55 +106,61 @@ async function startServer() {
       }
       const result = await generateCalendarEvents(tasks);
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error generating calendar events:", error);
-      res.status(500).json({ error: error.message || "An error occurred while building calendar events." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 6. Goal and Habit Deconstruction Endpoint
   app.post("/api/habit-architect", checkApiKey, async (req, res) => {
     try {
       const { goal, streak } = req.body;
+      if (typeof goal !== "string" || !goal.trim()) {
+        return res.status(400).json({ error: "goal parameter is required" });
+      }
+      if (streak !== undefined && (typeof streak !== "number" || !Number.isInteger(streak) || streak < 0)) {
+        return res.status(400).json({ error: "streak parameter must be a non-negative integer" });
+      }
       const result = await deconstructGoal({ goal, streak: streak || 0 });
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error deconstructing goal:", error);
-      res.status(500).json({ error: error.message || "An error occurred while architecting habits." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 7. Voice Enabled Assistance Endpoint
   app.post("/api/voice-assistant", checkApiKey, async (req, res) => {
     try {
       const { transcription } = req.body;
-      if (!transcription) {
+      if (typeof transcription !== "string" || !transcription.trim()) {
         return res.status(400).json({ error: "transcription parameter is required" });
       }
-      const resultText = await processVoiceTranscription(transcription);
+      const resultText = await processVoiceTranscription(transcription.trim());
       res.json({ response: resultText });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error processing voice prompt:", error);
-      res.status(500).json({ error: error.message || "An error occurred while processing voice." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // 8. Autonomous Task Planning Endpoint
   app.post("/api/autonomous-agent", checkApiKey, async (req, res) => {
     try {
       const { goal } = req.body;
-      if (!goal) {
+      if (typeof goal !== "string" || !goal.trim()) {
         return res.status(400).json({ error: "goal parameter is required" });
       }
-      const result = await planAutonomousGoal(goal);
+      const result = await planAutonomousGoal(goal.trim());
       res.json(result);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error creating autonomous roadmap:", error);
-      res.status(500).json({ error: error.message || "An error occurred while building roadmap." });
+      res.status(500).json({ error: getErrorMessage(error) });
     }
   });
 
-  // Vite middleware for development or serving static files for production
+  app.use("/api", (req, res) => {
+    res.status(404).json({ error: "API endpoint not found" });
+  });
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -162,9 +175,22 @@ async function startServer() {
     });
   }
 
+  app.use((error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    void req;
+    void next;
+    if (error instanceof SyntaxError) {
+      return res.status(400).json({ error: "Invalid JSON request body" });
+    }
+    console.error("Unhandled server error:", error);
+    return res.status(500).json({ error: "An unexpected server error occurred" });
+  });
+
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }
 
-startServer();
+startServer().catch((error: unknown) => {
+  console.error("Failed to start server:", error);
+  process.exitCode = 1;
+});
